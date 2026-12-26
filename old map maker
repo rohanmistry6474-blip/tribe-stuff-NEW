@@ -1,0 +1,241 @@
+import pygame
+import random
+
+from State_handles.State_base import state_template
+from map_generation.board import Board
+from map_generation.tiles import Tile
+from map_generation.resources import Resource
+from map_generation.camera import Camera
+
+class Map_maker(state_template):
+    def __init__(self, manager):
+        super().__init__(manager)
+        
+        self.board = Board()
+        self.quadrants = self.board.total_quadrants()
+        self.player_capital, self.bot_capital = self.board.place_capitals(self.quadrants)
+        self.player_capital_x, self.player_capital_y = self.player_capital
+        self.bot_capital_x, self.bot_capital_y = self.bot_capital
+        
+        
+        self.tiles_helper = Tile()
+        self.resource_helper = Resource()
+        self.camera_helper = Camera()
+        
+        self.selected_map = None
+        self.map_weights =  None
+        self.water_coefficient = None
+        
+        self.map_types = {
+        "drylands": {
+            "weights": {1:18, 2:1, 3:4, 4:2},
+            "water_coefficient": 0.15,
+            },
+        
+        "lakes":{
+            "weights": {1:14, 2:11, 3:2, 4:2},
+            "water_coefficient": 0.45,
+            },
+            
+        "wetlands":{
+            "weights":{1:9, 2:22, 3:1, 4:1},
+            "water_coefficient": 0.85,
+            },
+        }
+        
+        self.fruit_weights = {
+        1:2,
+        2:2,
+        3:1,
+    }
+        
+        
+        self.pick_map()
+        self.place_tiles()
+        self.capital()
+        self.place_villages()
+        self.place_water_biomes()
+   
+   
+        self.resources_grid = [
+            [None for col in range(self.board.board_width)]
+             for row in range (self.board.board_height)
+                      ]
+        
+    def pick_map(self):
+        self.selected_map = random.choice(list(self.map_types.keys()))
+        biome_info = self.map_types[self.selected_map]
+        self.map_weights = biome_info["weights"]
+        self.water_coefficient = biome_info["water_coefficient"]
+        return self.selected_map
+        
+    
+    def capital(self):
+        self.board.grid[self.player_capital_x][self.player_capital_y] = 9
+        self.board.grid[self.bot_capital_x][self.bot_capital_y] = 9
+        
+    def place_villages(self):
+        threshold = 8
+        village_count = 0
+        capitals = self.player_capital, self.bot_capital
+        attempts = 0
+        max_attempts = 256
+        cells = self.board.traverse_grid()
+
+        while village_count < threshold and attempts < max_attempts:
+            attempts += 1
+            cells = self.board.traverse_grid()
+            random.shuffle(cells)
+            
+            for row,column, tile_ID in cells:
+                if village_count >= threshold:
+                    break
+                
+                if (row, column) in capitals:
+                    continue
+                elif self.board.on_edge((row,column)):
+                    continue
+                elif  self.board.grid[row][column] != 1:
+                    continue
+                else:
+                    neighbouring_tiles = self.board.check_neighbour_tiles((row,column), in_range=2)
+                    too_close = False
+                    for x,y in neighbouring_tiles:
+                        if self.board.grid[x][y] == 5:
+                            too_close = True
+                            break
+                        elif self.board.grid[x][y] == 9:
+                            too_close = True
+                            break
+                            
+                    if not too_close:
+                        village_count += 1 
+                        self.board.grid[row][column] = 5
+    
+    def place_water_biomes(self):
+        water_pockets = 0
+        capitals = self.player_capital, self.bot_capital
+        attempts = 0
+        max_attempts = 256
+        
+        if self.selected_map == "drylands":
+            max_water_pockets = 3
+            water_range = 1
+        elif self.selected_map == "lakes":
+            max_water_pockets = 5
+            water_range = 2
+        else:
+            max_water_pockets = 7
+            water_range = 3
+    
+        
+        while water_pockets < max_water_pockets and attempts < max_attempts:
+            attempts += 1
+            cells = self.board.traverse_grid()
+            random.shuffle(cells)
+            
+            
+            for row,column, tile_ID in cells:
+                if water_pockets >= max_water_pockets:
+                    break
+                if (row, column) in capitals:
+                    continue
+                elif  self.board.grid[row][column] != 1:
+                    continue
+                else:
+                    too_close = False
+                    neighbouring_tiles = self.board.check_neighbour_tiles((row,column), water_range,include_self = True)
+                    for x,y in neighbouring_tiles:
+                        if self.board.grid[x][y] == 5 or self.board.grid[x][y] == 9:
+                            too_close = True
+                            break
+                        
+                    if not too_close:
+                        converted = False
+                        for x,y in neighbouring_tiles:
+                             if self.board.grid[x][y] == 1 and random.random() < self.water_coefficient:
+                                 self.board.grid[x][y] = 2
+                                 converted = True
+                          
+                        if converted:
+                             self.board.grid[row][column] = 2
+                             water_pockets += 1
+
+  
+    def place_tiles(self):
+        
+        biome_weights = self.map_types[self.selected_map]["weights"]
+        self.map_weights = biome_weights
+        tile_IDs = list(biome_weights.keys())
+        tile_weights = list(biome_weights.values())
+        capitals = self.player_capital, self.bot_capital
+        
+        for row,column, tile_ID in self.board.traverse_grid():
+            if (row,column) in capitals or tile_ID != 1:
+                continue
+            self.board.grid[row][column] = random.choices(tile_IDs, weights =tile_weights, k=1) [0]
+        
+        
+        
+        
+        
+        
+    
+    
+    
+    def handle_event(self,event):
+        self.camera_helper.handle_event(event)
+    
+    def draw(self, screen):
+        tile_images = self.tiles_helper.tile_dictionary()
+        resource_images = self.resource_helper.fruit_dictionary()
+
+        tile_size = self.camera_helper.tile_size
+        x_offset = self.camera_helper.x_offset
+        y_offset = self.camera_helper.y_offset
+        grid_colour = "blue"
+
+        for row in range(self.board.board_height):
+            for col in range(self.board.board_width):
+                x_coordinate = x_offset + col * tile_size
+                y_coordinate = y_offset + row * tile_size
+                cell_rectangle = pygame.Rect(x_coordinate, y_coordinate, tile_size, tile_size)
+
+                tile_number = self.board.grid[row][col]
+                
+                if tile_number == 9 or tile_number == 10:
+                    pygame.draw.rect(screen, "red", cell_rectangle)
+                    
+                
+                tile_surface = tile_images.get(tile_number)
+                if tile_surface is not None:
+                    scaled_tile = pygame.transform.scale(tile_surface, (tile_size, tile_size))
+                    screen.blit(scaled_tile, (x_coordinate, y_coordinate))
+
+                resource_number = self.resources_grid[row][col]
+                resource_surface = resource_images.get(resource_number)
+                if resource_surface is not None:
+                    scaled_resource = pygame.transform.scale(resource_surface, (tile_size, tile_size))
+                    screen.blit(scaled_resource, (x_coordinate, y_coordinate))
+
+                pygame.draw.rect(screen, grid_colour, cell_rectangle, 1)
+       
+        
+        
+        
+                    
+        
+        
+        
+         
+        
+        
+        
+        
+        
+
+
+
+
+
+
